@@ -1,0 +1,52 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /runMetadata/{entryId} {
+      allow create: if request.auth != null
+        && request.auth.uid == request.resource.data.uid
+        && request.resource.data.keys().hasOnly([
+          'uid', 'createdAt', 'route', 'counts', 'reducedProtection', 'appVersion', 'promptVersion'
+        ])
+        && request.resource.data.keys().hasAll([
+          'uid', 'createdAt', 'route', 'counts', 'reducedProtection', 'appVersion', 'promptVersion'
+        ])
+        && request.resource.data.route in ['on-device', 'cloud']
+        && request.resource.data.reducedProtection is bool
+        && request.resource.data.counts is map
+        && request.resource.data.counts.keys().hasOnly([
+          'NAME', 'EMAIL', 'PHONE', 'ADDRESS', 'URL', 'ID_NUMBER', 'CARD',
+          'DOB', 'POSTAL', 'ORG', 'OTHER'
+        ])
+        && request.resource.data.counts.get('NAME', 0) is int
+        && request.resource.data.counts.get('EMAIL', 0) is int
+        && request.resource.data.counts.get('PHONE', 0) is int
+        && request.resource.data.counts.get('ADDRESS', 0) is int
+        && request.resource.data.counts.get('URL', 0) is int
+        && request.resource.data.counts.get('ID_NUMBER', 0) is int
+        && request.resource.data.counts.get('CARD', 0) is int
+        && request.resource.data.counts.get('DOB', 0) is int
+        && request.resource.data.counts.get('POSTAL', 0) is int
+        && request.resource.data.counts.get('ORG', 0) is int
+        && request.resource.data.counts.get('OTHER', 0) is int
+        && request.resource.data.counts.get('NAME', 0) >= 0
+        && request.resource.data.counts.get('EMAIL', 0) >= 0
+        && request.resource.data.counts.get('PHONE', 0) >= 0
+        && request.resource.data.counts.get('ADDRESS', 0) >= 0
+        && request.resource.data.counts.get('URL', 0) >= 0
+        && request.resource.data.counts.get('ID_NUMBER', 0) >= 0
+        && request.resource.data.counts.get('CARD', 0) >= 0
+        && request.resource.data.counts.get('DOB', 0) >= 0
+        && request.resource.data.counts.get('POSTAL', 0) >= 0
+        && request.resource.data.counts.get('ORG', 0) >= 0
+        && request.resource.data.counts.get('OTHER', 0) >= 0
+        && request.resource.data.uid is string
+        && request.resource.data.uid.size() <= 128
+        && request.resource.data.appVersion is string
+        && request.resource.data.appVersion.size() <= 40
+        && request.resource.data.promptVersion is string
+        && request.resource.data.promptVersion.size() <= 40
+        && request.resource.data.createdAt == request.time;
+      allow read, update, delete: if false;
+    }
+  }
+}
