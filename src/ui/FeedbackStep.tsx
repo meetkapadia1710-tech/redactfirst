@@ -2,6 +2,7 @@ import { useState, type ReactNode } from "react";
 import type { Route } from "../state/types";
 import { RouteBadge } from "./RouteBadge";
 import { restore } from "../redact/restore";
+import { Button, ButtonGroup, Icon } from "./m3";
 
 function warnTokens(text: string, tokens: string[]): ReactNode {
   const hits = tokens
@@ -49,10 +50,13 @@ export function FeedbackStep({
   busy: boolean;
 }) {
   const [showRestored, setShowRestored] = useState(false);
+  const [copied, setCopied] = useState(false);
   const restored = response ? restore(response.text, map) : null;
   const displayed = showRestored ? (restored?.text ?? "") : (response?.text ?? "");
   const copy = async () => {
     await navigator.clipboard.writeText(displayed);
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 2200);
   };
   return (
     <section className="panel feedback">
@@ -70,14 +74,22 @@ export function FeedbackStep({
       )}
       {response && (
         <>
-          <label className="restore-toggle">
-            <input
-              type="checkbox"
-              checked={showRestored}
-              onChange={(e) => setShowRestored(e.target.checked)}
-            />
-            Show restored personal details
-          </label>
+          <ButtonGroup className="restore-toggle" aria-label="Feedback display mode">
+            <Button
+              variant={!showRestored ? "tonal" : "outlined"}
+              aria-pressed={!showRestored}
+              onClick={() => setShowRestored(false)}
+            >
+              Placeholders
+            </Button>
+            <Button
+              variant={showRestored ? "tonal" : "outlined"}
+              aria-pressed={showRestored}
+              onClick={() => setShowRestored(true)}
+            >
+              Restored
+            </Button>
+          </ButtonGroup>
           <pre className="feedback-text">
             {warnTokens(displayed, restored?.alteredTokens ?? [])}
           </pre>
@@ -103,13 +115,18 @@ export function FeedbackStep({
             </div>
           )}
           <div className="button-row">
-            <button className="quiet-button" onClick={() => void copy()}>
-              Copy displayed version
-            </button>
+            <Button variant="tonal" onClick={() => void copy()}>
+              <Icon name="copy" /> Copy displayed version
+            </Button>
             <button className="quiet-button" onClick={onReset}>
               Clear session
             </button>
           </div>
+          {copied && (
+            <div className="m3-snackbar" role="status">
+              Copied the displayed version.
+            </div>
+          )}
         </>
       )}
     </section>

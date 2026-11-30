@@ -1,5 +1,5 @@
 import { initializeApp, type FirebaseApp } from "firebase/app";
-import { initializeAppCheck, ReCaptchaV3Provider, type AppCheck } from "firebase/app-check";
+import { initializeAppCheck, ReCaptchaEnterpriseProvider, type AppCheck } from "firebase/app-check";
 import { getAI, GoogleAIBackend, type AI } from "firebase/ai";
 import { getAuth, signInAnonymously, type Auth } from "firebase/auth";
 import { getFirestore, type Firestore } from "firebase/firestore";
@@ -21,20 +21,32 @@ let ai: AI | null = null;
 let auth: Auth | null = null;
 let db: Firestore | null = null;
 let remoteConfig: RemoteConfig | null = null;
+export let appCheckInitFailed = false;
 
 if (firebaseConfigured) {
   app = initializeApp(firebaseConfig);
-  if (env.DEV && env["VITE_APPCHECK_DEBUG_TOKEN"]) {
+  const debugAppCheck = env.DEV && env["VITE_APPCHECK_DEBUG_TOKEN"] === "true";
+  if (debugAppCheck) {
     (
-      self as typeof self & { FIREBASE_APPCHECK_DEBUG_TOKEN: boolean | string }
-    ).FIREBASE_APPCHECK_DEBUG_TOKEN =
-      env["VITE_APPCHECK_DEBUG_TOKEN"] === "true" ? true : env["VITE_APPCHECK_DEBUG_TOKEN"];
+      self as typeof self & { FIREBASE_APPCHECK_DEBUG_TOKEN: boolean }
+    ).FIREBASE_APPCHECK_DEBUG_TOKEN = true;
   }
   if (env["VITE_APPCHECK_SITE_KEY"]) {
-    appCheck = initializeAppCheck(app, {
-      provider: new ReCaptchaV3Provider(env["VITE_APPCHECK_SITE_KEY"]),
-      isTokenAutoRefreshEnabled: true,
-    });
+    try {
+      appCheck = initializeAppCheck(app, {
+        provider: new ReCaptchaEnterpriseProvider(env["VITE_APPCHECK_SITE_KEY"]),
+        isTokenAutoRefreshEnabled: true,
+      });
+      if (debugAppCheck) {
+        console.info(
+          "Copy the debug token printed above and register it in Firebase Console > App Check > Apps > Manage debug tokens.",
+        );
+      }
+    } catch {
+      appCheckInitFailed = true;
+      if (env.DEV)
+        console.warn("RedactFirst could not initialize App Check. Check App Check setup.");
+    }
   }
   ai = getAI(app, { backend: new GoogleAIBackend() });
   auth = getAuth(app);

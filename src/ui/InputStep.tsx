@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import type { Category, Span } from "../state/types";
 import { sampleResume } from "../samples/sampleResume";
+import { Button, Icon } from "./m3";
 const categories: Category[] = [
   "NAME",
   "EMAIL",
@@ -61,9 +62,9 @@ export function InputStep({
           <p className="eyebrow">Step 1 · Paste</p>
           <h2>Your resume stays in this tab for review</h2>
         </div>
-        <button className="quiet-button" onClick={() => onChange(sampleResume)}>
-          Try sample resume
-        </button>
+        <Button variant="tonal" className="sample-button" onClick={() => onChange(sampleResume)}>
+          <Icon name="sample" /> Try sample resume
+        </Button>
       </div>
       <label htmlFor="resume-text">Resume text</label>
       <textarea
@@ -78,7 +79,7 @@ export function InputStep({
       />
       <div className="input-tools">
         <label className="file-button">
-          Upload .txt
+          <Icon name="file" /> Upload .txt
           <input
             type="file"
             accept=".txt,text/plain"
@@ -102,9 +103,9 @@ export function InputStep({
         </div>
         <span aria-live="polite">{selectionNotice}</span>
       </div>
-      <button className="primary-button" disabled={!value.trim() || busy} onClick={onAnalyze}>
-        {busy ? "Checking details…" : "Find personal details"}
-      </button>
+      <Button size="l" disabled={!value.trim() || busy} onClick={onAnalyze}>
+        {busy ? "Checking details…" : "Find personal details"} <Icon name="detect" />
+      </Button>
       <p className="helper">
         Detection runs locally. If the on-device model is unavailable, basic pattern checks continue
         and the banner will explain the limitation.

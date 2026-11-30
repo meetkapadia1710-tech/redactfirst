@@ -87,6 +87,14 @@ There is a development-only Firebase AI Logic check with a fixed, non-resume pro
 
 Live AI requests are disabled until local Firebase and App Check configuration is complete.
 
+## Design
+
+The interface uses a custom Material 3 Expressive inspired system built from self-hosted Roboto Flex, Roboto Mono, and Material Symbols. Color roles, typography, shapes, motion, and detection category styling live in `src/theme/tokens.css`; typed role names are exported from `src/theme/tokens.ts`. Fonts and icons are bundled locally, with no third-party font or script requests at runtime.
+
+The review layout keeps the original and the exact “Will be sent” payload visible side by side on wider screens; compact screens switch between those panes. The payload remains monospaced and tokenized. The approval card gets a primary-container surface, larger shape, and larger action so it stands out while leaving the payload readable. Theme selection is Auto/Light/Dark and stays in memory for the current tab. Open `/theme-preview` in a development server to inspect the token samples.
+
+`DESIGN_NOTES.md` records source guidance, component decisions, and motion approximations. `docs/design/component-mapping.md` records the old-to-new component mapping. Existing before screenshots are in `docs/screens/`; new desktop and dark-mode gallery screenshots still need a full viewport capture before the visual gallery is complete.
+
 ## License
 
 Licensed under the Apache License, Version 2.0. See **LICENSE**.

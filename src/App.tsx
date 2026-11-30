@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useReducer, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useReducer, useState } from "react";
+import { getToken } from "firebase/app-check";
 import { canSend, approvePayload, initialSession, sessionReducer } from "./state/session";
 import { mergeSpans } from "./detect/merge";
 import { redact } from "./redact/redact";
@@ -12,6 +13,7 @@ import {
   remoteConfig,
   firebaseConfigured,
   appCheck,
+  appCheckInitFailed,
   auth,
   ensureAnonymousAuth,
   refreshRemoteConfig,
@@ -25,7 +27,70 @@ import { FeedbackStep } from "./ui/FeedbackStep";
 import { ModelStatus as ModelStatusView } from "./ui/ModelStatus";
 import { ReducedProtectionBanner } from "./ui/ReducedProtectionBanner";
 import { PrivacyDrawer } from "./ui/PrivacyDrawer";
+import { ThemePreview } from "./ui/m3";
+import type { DiagnosticsState } from "./ui/DiagnosticsPanel";
 import "./styles.css";
+
+const DiagnosticsPanel = import.meta.env.DEV ? lazy(() => import("./ui/DiagnosticsPanel")) : null;
+
+const emptyDiagnostics: DiagnosticsState = {
+  appCheckStatus: "not-checked",
+  appCheckErrorCode: "",
+  authStatus: "not-checked",
+  authUidPrefix: "",
+  authErrorCode: "",
+  aiMode: null,
+  aiRoute: null,
+  aiLatencyMs: null,
+  aiErrorCode: "",
+};
+
+function errorCodeOnly(error: unknown): string {
+  const raw =
+    error && typeof error === "object" && "code" in error && typeof error.code === "string"
+      ? error.code
+      : error instanceof TaskError
+        ? error.code
+        : "";
+  return /^[A-Za-z0-9/_-]{1,80}$/.test(raw) ? raw : "unknown";
+}
+
+function friendlyFirebaseError(error: unknown, fallback: string): string {
+  const message = error instanceof Error ? error.message.toLowerCase() : "";
+  const code = errorCodeOnly(error).toLowerCase();
+  if (error instanceof TaskError && error.code === "APP_CHECK_FAILED") return error.message;
+  if (/app.?check|recaptcha|attest|403/.test(`${code} ${message}`)) {
+    return "App Check failed. Register the debug token in Firebase Console > App Check > Apps > Manage debug tokens, then hard-reload.";
+  }
+  if (error instanceof TaskError && error.code === "AI_LOGIC_NOT_ENABLED") return error.message;
+  if (
+    /service_disabled|not enabled|disabled|has not been used|generativelanguage/.test(
+      `${code} ${message}`,
+    )
+  ) {
+    return "Enable Firebase AI Logic in Firebase Console.";
+  }
+  if (error instanceof TaskError && error.code === "ANONYMOUS_AUTH_DISABLED") return error.message;
+  if (
+    /auth\/operation-not-allowed|admin-restricted-operation|anonymous.*disabled/.test(
+      `${code} ${message}`,
+    )
+  )
+    return "Enable Anonymous sign-in in Firebase Console.";
+  if (
+    !navigator.onLine ||
+    /network-request-failed|networkerror|failed to fetch|fetch failed|offline/.test(
+      `${code} ${message}`,
+    )
+  )
+    return "You appear to be offline.";
+  if (error instanceof TaskError) return error.message;
+  return fallback;
+}
+
+function logSafeError(error: unknown, shortMessage: string) {
+  if (import.meta.env.DEV) console.warn(`[RedactFirst] ${errorCodeOnly(error)}: ${shortMessage}`);
+}
 
 export default function App() {
   const [state, dispatch] = useReducer(sessionReducer, initialSession);
@@ -35,10 +100,34 @@ export default function App() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [devResult, setDevResult] = useState("");
-  const [forceModelUnavailable, setForceModelUnavailable] = useState(false);
+  const [demoModelOverride, setDemoModelOverride] = useState<
+    "none" | "unavailable" | "downloading"
+  >("none");
+  const [diagnostics, setDiagnostics] = useState<DiagnosticsState>(() => {
+    const user = auth?.currentUser;
+    return {
+      ...emptyDiagnostics,
+      authStatus: user?.isAnonymous ? "yes" : "no",
+      authUidPrefix: user?.isAnonymous ? user.uid.slice(0, 6) : "",
+    };
+  });
+  const [checkingDiagnostics, setCheckingDiagnostics] = useState(false);
   const [consentChecked, setConsentChecked] = useState(false);
   const [modelStatus, setModelStatus] = useState<ModelStatus>("unknown");
-  const [darkTheme, setDarkTheme] = useState(false);
+  const [theme, setTheme] = useState<"auto" | "light" | "dark">("auto");
+  const [systemDark, setSystemDark] = useState(
+    () => window.matchMedia("(prefers-color-scheme: dark)").matches,
+  );
+  useEffect(() => {
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const update = () => setSystemDark(media.matches);
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
+  const darkTheme = theme === "dark" || (theme === "auto" && systemDark);
+  useEffect(() => {
+    document.documentElement.dataset["theme"] = darkTheme ? "dark" : "light";
+  }, [darkTheme]);
   useEffect(() => {
     void refreshRemoteConfig();
   }, []);
@@ -62,8 +151,94 @@ export default function App() {
   const chromeVersion = Number(agent.match(/Chrome\/(\d+)/)?.[1] ?? 0);
   const chromeSupported =
     /Chrome\//.test(agent) && !/Mobile|Android/i.test(agent) && chromeVersion >= 139;
+  const envKeys = [
+    "VITE_FIREBASE_API_KEY",
+    "VITE_FIREBASE_AUTH_DOMAIN",
+    "VITE_FIREBASE_PROJECT_ID",
+    "VITE_FIREBASE_STORAGE_BUCKET",
+    "VITE_FIREBASE_MESSAGING_SENDER_ID",
+    "VITE_FIREBASE_APP_ID",
+    "VITE_APPCHECK_SITE_KEY",
+    "VITE_APPCHECK_DEBUG_TOKEN",
+  ] as const;
+  const diagnosticEnvRows = import.meta.env.DEV
+    ? envKeys.map((name) => ({
+        name,
+        status: import.meta.env[name]?.trim() ? ("set" as const) : ("EMPTY" as const),
+      }))
+    : [];
+  const appCheckProvider = appCheck
+    ? "ReCaptchaEnterpriseProvider"
+    : appCheckInitFailed
+      ? "ReCaptchaEnterpriseProvider (initialization failed)"
+      : "not initialized (site key or Firebase config missing)";
 
-  const analyze = async () => {
+  const checkDiagnosticServices = async () => {
+    if (!import.meta.env.DEV) return;
+    setCheckingDiagnostics(true);
+    setError("");
+    try {
+      if (appCheck) {
+        try {
+          await getToken(appCheck, false);
+          setDiagnostics((current) => ({
+            ...current,
+            appCheckStatus: "OK",
+            appCheckErrorCode: "",
+          }));
+        } catch (e) {
+          const message = friendlyFirebaseError(e, "App Check failed. Check App Check setup.");
+          setDiagnostics((current) => ({
+            ...current,
+            appCheckStatus: "error",
+            appCheckErrorCode: errorCodeOnly(e),
+          }));
+          setError(message);
+          logSafeError(e, message);
+        }
+      } else {
+        const e = new TaskError(
+          "APP_CHECK_FAILED",
+          "App Check failed. Register the debug token in Firebase Console > App Check > Apps > Manage debug tokens, then hard-reload.",
+        );
+        setDiagnostics((current) => ({
+          ...current,
+          appCheckStatus: "error",
+          appCheckErrorCode: "app-check/not-initialized",
+        }));
+        setError(e.message);
+        logSafeError(e, e.message);
+      }
+
+      try {
+        await ensureAnonymousAuth();
+        const uid = auth?.currentUser?.uid ?? "";
+        setDiagnostics((current) => ({
+          ...current,
+          authStatus: uid ? "yes" : "no",
+          authUidPrefix: uid ? uid.slice(0, 6) : "",
+          authErrorCode: uid ? "" : "auth/not-initialized",
+        }));
+      } catch (e) {
+        const message = friendlyFirebaseError(
+          e,
+          "Anonymous sign-in could not be checked. Enable Anonymous sign-in in Firebase Console.",
+        );
+        setDiagnostics((current) => ({
+          ...current,
+          authStatus: "error",
+          authUidPrefix: "",
+          authErrorCode: errorCodeOnly(e),
+        }));
+        setError(message);
+        logSafeError(e, message);
+      }
+    } finally {
+      setCheckingDiagnostics(false);
+    }
+  };
+
+  const analyze = async (override: "none" | "unavailable" | "downloading" = demoModelOverride) => {
     setBusy(true);
     setError("");
     setNotice("");
@@ -71,10 +246,17 @@ export default function App() {
     try {
       const detection = await detectWithOnDeviceFallback(
         state.original,
-        () =>
-          import.meta.env.DEV && forceModelUnavailable
-            ? Promise.resolve("unavailable" as const)
-            : initializeOnDeviceModel(setProgress),
+        () => {
+          if (import.meta.env.DEV && override === "unavailable") {
+            setProgress(null);
+            return Promise.resolve("unavailable" as const);
+          }
+          if (import.meta.env.DEV && override === "downloading") {
+            setProgress(0.42);
+            return Promise.resolve("downloading" as const);
+          }
+          return initializeOnDeviceModel(setProgress);
+        },
         detectOnDeviceOnly,
       );
       setModelStatus(detection.modelStatus);
@@ -100,6 +282,8 @@ export default function App() {
     setError("");
     setNotice("");
     setStep(4);
+    let aiCallStartedAt: number | null = null;
+    let aiMode: DiagnosticsState["aiMode"] = null;
     try {
       const approved = await approvePayload(redaction.redactedText);
       dispatch({ type: "APPROVE", hash: approved.hash });
@@ -114,7 +298,29 @@ export default function App() {
           "NOT_CONFIGURED",
           "Firebase and App Check are not fully configured yet. Add your local Firebase settings before sending.",
         );
+      const taskConfig = readRuntimeConfig(remoteConfig);
+      aiMode =
+        approved.payload.length > taskConfig.maxOnDeviceChars
+          ? "PREFER_IN_CLOUD"
+          : "PREFER_ON_DEVICE";
+      if (import.meta.env.DEV)
+        setDiagnostics((current) => ({
+          ...current,
+          aiMode,
+          aiRoute: null,
+          aiLatencyMs: null,
+          aiErrorCode: "",
+        }));
+      aiCallStartedAt = performance.now();
       const result = await runApprovedTask(approved.payload);
+      if (import.meta.env.DEV)
+        setDiagnostics((current) => ({
+          ...current,
+          aiMode,
+          aiRoute: result.route,
+          aiLatencyMs: Math.round(performance.now() - aiCallStartedAt!),
+          aiErrorCode: "",
+        }));
       dispatch({ type: "SET_RESULT", result });
       try {
         await ensureAnonymousAuth();
@@ -126,11 +332,29 @@ export default function App() {
             reducedProtection: state.reducedProtection,
             promptVersion: result.promptVersion,
           });
-      } catch {
-        setNotice("Feedback completed. The metadata-only run record could not be saved.");
+      } catch (e) {
+        const message = friendlyFirebaseError(
+          e,
+          "Feedback completed. The metadata-only run record could not be saved. Enable Anonymous sign-in in Firebase Console.",
+        );
+        setNotice(message);
+        logSafeError(e, message);
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Feedback could not be generated.");
+      const message = friendlyFirebaseError(
+        e,
+        "Feedback could not be generated. Check Firebase setup.",
+      );
+      setError(message);
+      logSafeError(e, message);
+      if (import.meta.env.DEV && aiCallStartedAt !== null)
+        setDiagnostics((current) => ({
+          ...current,
+          aiMode,
+          aiRoute: null,
+          aiLatencyMs: Math.round(performance.now() - aiCallStartedAt!),
+          aiErrorCode: errorCodeOnly(e),
+        }));
     } finally {
       setBusy(false);
     }
@@ -145,6 +369,14 @@ export default function App() {
     setConsentChecked(false);
     setModelStatus("unknown");
     setDevResult("");
+    setDemoModelOverride("none");
+    setDiagnostics((current) => ({
+      ...current,
+      aiMode: null,
+      aiRoute: null,
+      aiLatencyMs: null,
+      aiErrorCode: "",
+    }));
   };
   const runHelloCheck = async () => {
     setBusy(true);
@@ -153,17 +385,23 @@ export default function App() {
     try {
       setDevResult(await runDevCheck());
     } catch (e) {
-      setError(e instanceof Error ? e.message : "The Firebase AI Logic check failed.");
+      const message = friendlyFirebaseError(
+        e,
+        "The Firebase AI Logic check failed. Check App Check setup and enable AI Logic in Firebase Console.",
+      );
+      setError(message);
+      logSafeError(e, message);
     } finally {
       setBusy(false);
     }
   };
+  if (import.meta.env.DEV && window.location.pathname === "/theme-preview") return <ThemePreview />;
   const toggleSpan = (id: string) => {
     dispatch({ type: "TOGGLE_SPAN", id });
     setConsentChecked(false);
   };
   return (
-    <main className={`app-shell ${darkTheme ? "theme-dark" : ""}`}>
+    <main className="app-shell" data-theme={darkTheme ? "dark" : "light"}>
       <header className="topbar">
         <a className="brand" href="#top" aria-label="RedactFirst home">
           <span className="brand-mark">R</span>
@@ -173,10 +411,12 @@ export default function App() {
           <ModelStatusView status={modelStatus} progress={progress} />
           <button
             className="quiet-button theme-toggle"
-            onClick={() => setDarkTheme(!darkTheme)}
-            aria-label={`Switch to ${darkTheme ? "light" : "dark"} theme`}
+            onClick={() =>
+              setTheme(theme === "auto" ? "dark" : theme === "dark" ? "light" : "auto")
+            }
+            aria-label={`Theme: ${theme}. Activate to change theme.`}
           >
-            {darkTheme ? "Light" : "Dark"} theme
+            {theme === "auto" ? "Auto theme" : `${theme === "dark" ? "Dark" : "Light"} theme`}
           </button>
           <PrivacyDrawer />
         </div>
@@ -212,7 +452,7 @@ export default function App() {
         </div>
       </section>
       {state.reducedProtection && <ReducedProtectionBanner />}
-      <Stepper active={step} />
+      <Stepper active={step === 2 && consentChecked ? 3 : step} />
       {!chromeSupported && (
         <div className="config-banner" role="status">
           On-device AI requires desktop Chrome 139 or later with the Prompt API flag enabled.
@@ -221,9 +461,16 @@ export default function App() {
       )}
       {(!firebaseConfigured || !appCheck) && (
         <div className="config-banner" role="status">
-          <b>{firebaseConfigured ? "App Check setup is pending." : "Firebase setup is pending."}</b>{" "}
+          <b>
+            {firebaseConfigured
+              ? appCheckInitFailed
+                ? "App Check could not initialize."
+                : "App Check setup is pending."
+              : "Firebase setup is pending."}
+          </b>{" "}
           Paste, detect, and review work here. AI feedback and remote metadata logging activate
-          after local Firebase settings and an App Check provider are configured.
+          after local Firebase settings and an App Check provider are configured.{" "}
+          {appCheckInitFailed && "Check App Check setup in Firebase Console."}
         </div>
       )}
       {import.meta.env.DEV && (
@@ -236,14 +483,6 @@ export default function App() {
           >
             Run Firebase AI Logic check
           </button>
-          <label>
-            <input
-              type="checkbox"
-              checked={forceModelUnavailable}
-              onChange={(e) => setForceModelUnavailable(e.target.checked)}
-            />
-            Simulate unavailable model
-          </label>
           {devResult && <span role="status">{devResult}</span>}
         </section>
       )}
@@ -315,6 +554,33 @@ export default function App() {
           </>
         )}
       </div>
+      {import.meta.env.DEV && DiagnosticsPanel && (
+        <Suspense fallback={null}>
+          <DiagnosticsPanel
+            envRows={diagnosticEnvRows}
+            providerType={appCheckProvider}
+            debugMode={import.meta.env["VITE_APPCHECK_DEBUG_TOKEN"] === "true"}
+            diagnostics={diagnostics}
+            modelStatus={modelStatus}
+            progress={progress}
+            demoModelOverride={demoModelOverride}
+            checking={checkingDiagnostics}
+            onCheckServices={() => void checkDiagnosticServices()}
+            onForceModelUnavailable={() => {
+              setDemoModelOverride("unavailable");
+              if (state.original.trim()) void analyze("unavailable");
+            }}
+            onForceModelDownloading={() => {
+              setDemoModelOverride("downloading");
+              if (state.original.trim()) void analyze("downloading");
+            }}
+            onUseRealModel={() => {
+              setProgress(null);
+              setDemoModelOverride("none");
+            }}
+          />
+        </Suspense>
+      )}
       <footer>
         <span>Resume details are processed in this tab until you approve a redacted payload.</span>
         <button className="quiet-button" onClick={clear}>

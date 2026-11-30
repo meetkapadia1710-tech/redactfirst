@@ -8,12 +8,48 @@ import type { Route, TaskResult } from "../state/types";
 
 export class TaskError extends Error {
   constructor(
-    readonly code: "NOT_CONFIGURED" | "ROUTE_UNKNOWN" | "REQUEST_FAILED",
+    readonly code:
+      | "NOT_CONFIGURED"
+      | "ROUTE_UNKNOWN"
+      | "REQUEST_FAILED"
+      | "APP_CHECK_FAILED"
+      | "AI_LOGIC_NOT_ENABLED"
+      | "NETWORK_OFFLINE"
+      | "ANONYMOUS_AUTH_DISABLED",
     message: string,
   ) {
     super(message);
     this.name = "TaskError";
   }
+}
+function requestFailure(error: unknown): TaskError {
+  const code =
+    error && typeof error === "object" && "code" in error && typeof error.code === "string"
+      ? error.code.toLowerCase()
+      : "";
+  const message = error instanceof Error ? error.message.toLowerCase() : "";
+  const detail = `${code} ${message}`;
+  if (/app.?check|attest|recaptcha|403/.test(detail))
+    return new TaskError(
+      "APP_CHECK_FAILED",
+      "App Check failed. Register the debug token in Firebase Console > App Check > Apps > Manage debug tokens, then hard-reload.",
+    );
+  if (/service_disabled|not enabled|disabled|has not been used|generativelanguage/.test(detail))
+    return new TaskError("AI_LOGIC_NOT_ENABLED", "Enable Firebase AI Logic in Firebase Console.");
+  if (/auth\/operation-not-allowed|admin-restricted-operation|anonymous.*disabled/.test(detail))
+    return new TaskError(
+      "ANONYMOUS_AUTH_DISABLED",
+      "Enable Anonymous sign-in in Firebase Console.",
+    );
+  if (
+    !navigator.onLine ||
+    /network-request-failed|networkerror|failed to fetch|fetch failed|offline/.test(detail)
+  )
+    return new TaskError("NETWORK_OFFLINE", "You appear to be offline.");
+  return new TaskError(
+    "REQUEST_FAILED",
+    "Feedback could not be generated. Check App Check setup, enable AI Logic in Firebase Console, or check your connection, then try again.",
+  );
 }
 export function routeFromInferenceSource(source?: string): Route {
   if (source === "on_device") return "on-device";
@@ -61,11 +97,7 @@ export async function runApprovedTask(payload: ApprovedPayload): Promise<TaskRes
       result = await withTimeout(model.generateContent(taskPrompt(payload, promptVersion)), 45000);
       break;
     } catch (error) {
-      if (attempt === 1)
-        throw new TaskError(
-          "REQUEST_FAILED",
-          "Feedback could not be generated. Check your connection or model availability, then try again.",
-        );
+      if (attempt === 1) throw requestFailure(error);
       await new Promise((resolve) => setTimeout(resolve, 350));
       void error;
     }

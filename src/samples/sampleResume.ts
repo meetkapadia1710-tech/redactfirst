@@ -1,5 +1,6 @@
 export const sampleResume = `Aarav Mehta
 Pune, Maharashtra | +91 98765 43210 | aarav.mehta@example.com
+PAN: ABCDE0000F
 linkedin.com/in/aarav-mehta | github.com/aaravmehta
 
 Software Engineering Intern, Blue Pine Labs — 2024–2025

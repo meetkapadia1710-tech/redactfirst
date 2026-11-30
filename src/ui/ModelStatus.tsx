@@ -1,4 +1,5 @@
 import type { ModelStatus as Status } from "../ai/availability";
+import { Chip, Icon } from "./m3";
 export function ModelStatus({ status, progress }: { status: Status; progress: number | null }) {
   const label =
     status === "available"
@@ -9,8 +10,8 @@ export function ModelStatus({ status, progress }: { status: Status; progress: nu
           ? "unavailable"
           : "not checked";
   return (
-    <span className={`model-status status-${status}`} aria-live="polite">
-      On-device model: {label}
-    </span>
+    <Chip className={`model-status status-${status}`} aria-live="polite">
+      <Icon name={status === "unavailable" ? "warning" : "device"} /> On-device model: {label}
+    </Chip>
   );
 }
