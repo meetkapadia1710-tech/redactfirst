@@ -124,6 +124,7 @@ export default function App() {
             route: result.route,
             counts: redaction.counts,
             reducedProtection: state.reducedProtection,
+            promptVersion: result.promptVersion,
           });
       } catch {
         setNotice("Feedback completed. The metadata-only run record could not be saved.");

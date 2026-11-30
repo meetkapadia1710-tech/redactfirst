@@ -29,6 +29,7 @@ export type Route = "on-device" | "cloud";
 export interface TaskResult {
   text: string;
   route: Route;
+  promptVersion?: string;
 }
 export interface SessionState {
   original: string;

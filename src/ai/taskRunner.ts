@@ -2,7 +2,7 @@ import { getGenerativeModel, InferenceMode } from "firebase/ai";
 import { ai } from "../config/firebase";
 import { readRuntimeConfig } from "../config/remoteConfig";
 import { appCheck, remoteConfig } from "../config/firebase";
-import { TASK_SYSTEM, taskPrompt, TASK_PROMPT_VERSION } from "./prompts";
+import { TASK_SYSTEM, taskPrompt, TASK_PROMPT_VERSION, resolveTaskPromptVersion } from "./prompts";
 import type { ApprovedPayload } from "../state/session";
 import type { Route, TaskResult } from "../state/types";
 
@@ -43,6 +43,7 @@ export async function runApprovedTask(payload: ApprovedPayload): Promise<TaskRes
       "Connect Firebase and App Check before requesting AI feedback.",
     );
   const config = readRuntimeConfig(remoteConfig);
+  const promptVersion = resolveTaskPromptVersion(config.taskPromptVersion);
   const long = payload.length > config.maxOnDeviceChars;
   const model = getGenerativeModel(ai, {
     mode: long ? InferenceMode.PREFER_IN_CLOUD : InferenceMode.PREFER_ON_DEVICE,
@@ -57,7 +58,7 @@ export async function runApprovedTask(payload: ApprovedPayload): Promise<TaskRes
   let result;
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
-      result = await withTimeout(model.generateContent(taskPrompt(payload)), 45000);
+      result = await withTimeout(model.generateContent(taskPrompt(payload, promptVersion)), 45000);
       break;
     } catch (error) {
       if (attempt === 1)
@@ -71,6 +72,6 @@ export async function runApprovedTask(payload: ApprovedPayload): Promise<TaskRes
   }
   if (!result) throw new TaskError("REQUEST_FAILED", "Feedback could not be generated.");
   const route = routeFromInferenceSource(result.response.inferenceSource);
-  return { text: result.response.text(), route };
+  return { text: result.response.text(), route, promptVersion };
 }
-export { TASK_PROMPT_VERSION };
+export { TASK_PROMPT_VERSION, resolveTaskPromptVersion };
